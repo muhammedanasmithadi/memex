@@ -7,13 +7,12 @@ use clap::{Parser, Subcommand};
 use memex::error::MemexError;
 use memex::query::{search, SearchOptions, SearchReason, TOKEN_BUDGET_SEARCH};
 use memex::safety::{scan_text, masked_preview};
-use memex::store::{Memex, NewFact};
+use memex::store::{DB_DEFAULT, Memex, NewFact};
 use rusqlite::params;
 use serde::Serialize;
 use std::env;
 use std::process;
 
-const DB_DEFAULT: &str = "/home/anas/.local/share/opencode/memory/memory.db";
 const ENVELOPE_VERSION: u32 = 5;
 
 #[derive(Parser)]

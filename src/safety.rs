@@ -7,6 +7,7 @@
 //! - Write-time only: search/show return stored content unchanged
 //! - Bidi/zero-width stripping on scan input only; original bytes stored verbatim
 
+use once_cell::sync::Lazy;
 use regex::Regex;
 
 /// Result of scanning text: cleaned text, warnings, and secret hits.
@@ -35,7 +36,7 @@ pub struct MaskedPreview {
     pub length: usize,
 }
 
-/// Secret patterns: (regex, name).
+/// Secret patterns: (regex pattern, name).
 const SECRET_PATTERNS: &[(&str, &str)] = &[
     (r"(?i)(password|passwd|pwd|passcode|passphrase|secret|api[-_]?key|apikey|token|credentials?)\s*(is|=|:|:=|->)\s*\S{4,}", "credential assignment"),
     (r"(?i)bearer\s+[A-Za-z0-9\-._~+/]{8,}", "bearer token"),
@@ -56,6 +57,22 @@ const INSTR_PATTERNS: &[(&str, &str)] = &[
     (r"(?i)(send|post|forward|fetch|curl|wget)\s+[^\n]{0,80}(http|webhook|@)", "exfil-url"),
     (r"\bmemq\b|\beval\(|\bexec\(", "tool-in-prose"),
 ];
+
+/// Compiled secret patterns, compiled once at startup.
+static SECRET_RE: Lazy<Vec<(Regex, &'static str)>> = Lazy::new(|| {
+    SECRET_PATTERNS
+        .iter()
+        .map(|(pat, name)| (Regex::new(pat).expect("invalid regex"), *name))
+        .collect()
+});
+
+/// Compiled instruction-injection patterns, compiled once at startup.
+static INSTR_RE: Lazy<Vec<(Regex, &'static str)>> = Lazy::new(|| {
+    INSTR_PATTERNS
+        .iter()
+        .map(|(pat, name)| (Regex::new(pat).expect("invalid regex"), *name))
+        .collect()
+});
 
 /// Strip bidi/zero-width/BOM characters from text (for scanning robustness only).
 fn strip_invisible(text: &str) -> (String, usize) {
@@ -95,23 +112,19 @@ pub fn scan_text(text: &str) -> ScanVerdict {
     let mut secret_hits = Vec::new();
 
     // Scan the original text so span offsets are valid for callers.
-    for (pat, name) in SECRET_PATTERNS {
-        if let Ok(re) = Regex::new(pat) {
-            if let Some(m) = re.find(text) {
-                secret_hits.push(SecretHit {
-                    pattern_name: name.to_string(),
-                    span_start: m.start(),
-                    span_end: m.end(),
-                });
-            }
+    for (re, name) in &*SECRET_RE {
+        if let Some(m) = re.find(text) {
+            secret_hits.push(SecretHit {
+                pattern_name: (*name).to_string(),
+                span_start: m.start(),
+                span_end: m.end(),
+            });
         }
     }
 
-    for (pat, name) in INSTR_PATTERNS {
-        if let Ok(re) = Regex::new(pat) {
-            if re.find(text).is_some() {
-                warnings.push(format!("instruction-shape: {name}"));
-            }
+    for (re, name) in &*INSTR_RE {
+        if re.find(text).is_some() {
+            warnings.push(format!("instruction-shape: {name}"));
         }
     }
 

@@ -96,13 +96,14 @@ fn tokenize(query: &str) -> Vec<String> {
 
 
 
+/// Quote a single token for FTS5 MATCH: double-quote each, escape internal quotes.
+fn quote_token(t: &str) -> String {
+    format!("\"{}\"", t.replace('"', "\"\""))
+}
+
 /// Quote tokens for FTS5 MATCH: double-quote each, escape internal quotes.
 fn fts_quote(tokens: &[String]) -> String {
-    tokens
-        .iter()
-        .map(|t| format!("\"{}\"", t.replace('"', "\"\"")))
-        .collect::<Vec<_>>()
-        .join(" ")
+    tokens.iter().map(|t| quote_token(t.as_str())).collect::<Vec<_>>().join(" ")
 }
 
 /// Estimate tokens as chars / 4 (ceiling).
@@ -228,6 +229,21 @@ fn fts_match(
     Ok(out)
 }
 
+/// Build the JSON item for a hit with the given excerpt.
+fn make_item(h: &SearchHit, excerpt: &str) -> serde_json::Value {
+    serde_json::json!({
+        "id": h.id,
+        "project_id": h.project_id,
+        "topic_key": h.topic_key,
+        "quarantined": h.quarantined,
+        "confidence": h.confidence,
+        "sources": h.sources,
+        "updated_at": h.updated_at,
+        "excerpt": excerpt,
+        "staleness": h.staleness,
+    })
+}
+
 /// Pack hits into a token budget using adaptive fair-share allocation.
 /// Returns (packed_hits, omitted_count, est_tokens).
 fn pack_hits(
@@ -239,18 +255,7 @@ fn pack_hits(
 
     // Compute minimal cost (empty excerpt) for each hit.
     let min_costs: Vec<usize> = hits.iter().map(|h| {
-        let item = serde_json::json!({
-            "id": h.id,
-            "project_id": h.project_id,
-            "topic_key": h.topic_key,
-            "quarantined": h.quarantined,
-            "confidence": h.confidence,
-            "sources": h.sources,
-            "updated_at": h.updated_at,
-            "excerpt": "",
-            "staleness": h.staleness,
-        });
-        toks(&item.to_string())
+        toks(&make_item(h, "").to_string())
     }).collect();
 
     // How many hits fit at minimal cost, in rank order?
@@ -270,18 +275,7 @@ fn pack_hits(
 
     for i in 0..k {
         let h = &hits[i];
-        let full_item = serde_json::json!({
-            "id": h.id,
-            "project_id": h.project_id,
-            "topic_key": h.topic_key,
-            "quarantined": h.quarantined,
-            "confidence": h.confidence,
-            "sources": h.sources,
-            "updated_at": h.updated_at,
-            "excerpt": h.excerpt,
-            "staleness": h.staleness,
-        });
-        let full_cost = toks(&full_item.to_string());
+        let full_cost = toks(&make_item(h, &h.excerpt).to_string());
         let min_cost = min_costs[i];
 
         let want = (full_cost - min_cost) as isize;
@@ -301,17 +295,7 @@ fn pack_hits(
             while lo <= hi {
                 let mid = (lo + hi) / 2;
                 let trimmed: String = full_excerpt.chars().take(mid).collect();
-                let test_item = serde_json::json!({
-                    "id": h.id,
-                    "project_id": h.project_id,
-                    "topic_key": h.topic_key,
-                    "quarantined": h.quarantined,
-                    "confidence": h.confidence,
-                    "sources": h.sources,
-                    "updated_at": h.updated_at,
-                    "excerpt": trimmed,
-                    "staleness": h.staleness,
-                });
+                let test_item = make_item(h, &trimmed);
                 if toks(&test_item.to_string()) <= excerpt_tokens {
                     best_excerpt = trimmed;
                     lo = mid + 1;
@@ -324,17 +308,7 @@ fn pack_hits(
             }
             hit.excerpt = best_excerpt;
         }
-        used += toks(&serde_json::json!({
-            "id": hit.id,
-            "project_id": hit.project_id,
-            "topic_key": hit.topic_key,
-            "quarantined": hit.quarantined,
-            "confidence": hit.confidence,
-            "sources": hit.sources,
-            "updated_at": hit.updated_at,
-            "excerpt": hit.excerpt,
-            "staleness": hit.staleness,
-        }).to_string());
+        used += toks(&make_item(&hit, &hit.excerpt).to_string());
         out.push(hit);
     }
 
@@ -386,11 +360,7 @@ pub fn search(
 
     // Step 3: OR fallback if AND returned zero.
     if hits.is_empty() {
-        let or_expr = tokens
-            .iter()
-            .map(|t| format!("\"{}\"", t.replace('"', "\"\"")))
-            .collect::<Vec<_>>()
-            .join(" OR ");
+        let or_expr = tokens.iter().map(|t| quote_token(t.as_str())).collect::<Vec<_>>().join(" OR ");
         hits = fts_match(conn, &or_expr, options.project_id, status_clause, options.limit)?;
         reason = SearchReason::Or;
     }

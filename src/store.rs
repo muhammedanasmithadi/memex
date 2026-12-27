@@ -7,7 +7,7 @@ use rusqlite::{params, Connection, OpenFlags};
 pub const DB_DEFAULT: &str = "/home/anas/.local/share/opencode/memory/memory.db";
 
 /// Current schema version, stored in `PRAGMA user_version`.
-pub const SCHEMA_VERSION: u32 = 5;
+pub const SCHEMA_VERSION: u32 = 6;
 
 /// Maximum milliseconds to wait for the database write lock.
 const BUSY_TIMEOUT_MS: u32 = 30_000;
@@ -91,8 +91,7 @@ impl Memex {
     fn migrate(&mut self) -> MemexResult<()> {
         let current: i32 = self
             .write_conn
-            .query_row("PRAGMA user_version", [], |r| r.get(0))
-            .unwrap_or(0);
+            .query_row("PRAGMA user_version", [], |r| r.get(0))?;
 
         // If user_version is 0 but the DB already has v4 columns (from the
         // previous meta-table-based schema), set user_version to 4 so we
@@ -107,8 +106,7 @@ impl Memex {
                         let count: i64 = r.get(0)?;
                         Ok(count > 0)
                     },
-                )
-                .unwrap_or(false);
+                )?;
             if has_col {
                 self.write_conn
                     .execute("PRAGMA user_version = 4", [])?;
