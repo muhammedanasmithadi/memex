@@ -124,6 +124,7 @@ impl Memex {
     /// Insert a new fact. Returns the new row id.
     pub fn insert_fact(&mut self, fact: &NewFact) -> MemexResult<i64> {
         let tx = self.write_conn.transaction()?;
+        let now = now_utc()?;
         let id: i64 = tx.query_row(
             "INSERT INTO facts (project_id, topic_key, content, status, trust, origin, origin_ref, claim_key, confidence, created_at, updated_at, superseded_by, derived_from)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?10, ?11, ?12)
@@ -138,7 +139,7 @@ impl Memex {
                 fact.origin_ref,
                 fact.claim_key,
                 fact.confidence,
-                now_utc(),
+                now,
                 fact.superseded_by,
                 fact.derived_from,
             ],
@@ -273,6 +274,14 @@ fn connect(path: &str, read_only: bool) -> MemexResult<Connection> {
         flags.insert(OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_CREATE);
     }
 
+    // URI filenames use '?' to start the query string, so reject paths that
+    // contain '?' or '#' which would break URI parsing.
+    if read_only && (path.contains('?') || path.contains('#') || path.contains(' ')) {
+        return Err(MemexError::InvalidArgument(format!(
+            "database path '{path}' contains characters not allowed in a file URI"
+        )));
+    }
+
     let uri = if read_only {
         format!("file:{}?mode=ro&immutable=1", path)
     } else {
@@ -303,14 +312,12 @@ fn connect(path: &str, read_only: bool) -> MemexResult<Connection> {
 }
 
 /// Current UTC timestamp in RFC3339 form.
-fn now_utc() -> String {
-    match std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH) {
-        Ok(d) => {
-            let secs = d.as_secs() as i64;
-            let dt = chrono::DateTime::from_timestamp(secs, 0)
-                .unwrap_or_else(|| chrono::Utc::now());
-            dt.format("%Y-%m-%dT%H:%M:%SZ").to_string()
-        }
-        Err(_) => "".to_string(),
-    }
+fn now_utc() -> MemexResult<String> {
+    let d = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_err(|e| MemexError::Internal(format!("system time error: {e}")))?;
+    let secs = d.as_secs() as i64;
+    let dt = chrono::DateTime::from_timestamp(secs, 0)
+        .ok_or_else(|| MemexError::Internal("invalid timestamp".to_string()))?;
+    Ok(dt.format("%Y-%m-%dT%H:%M:%SZ").to_string())
 }

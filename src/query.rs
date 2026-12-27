@@ -379,15 +379,10 @@ pub fn search(
         reason = SearchReason::Or;
     }
 
-    // Build SearchHit structs with staleness checks.
+    // Staleness is already filtered in the SQL WHERE clause (state/ older than 30d,
+    // env/ older than 90d are excluded). The staleness badge is set in build_hit.
     let mut search_hits: Vec<SearchHit> = Vec::new();
     for (id, project_id, topic_key, content, updated_at, confidence, quarantined, sources) in hits {
-        // Hard TTL filter: exclude state/ past 30d, env/ past 90d.
-        if let Some(ref warn) = staleness_warning(&topic_key, &updated_at) {
-            // Still include but mark staleness; the filter is a badge, not exclusion,
-            // unless we decide to hard-filter. Current behavior: include with badge.
-            let _ = warn;
-        }
         search_hits.push(build_hit(
             id, project_id, &topic_key, &content, &updated_at,
             confidence, quarantined, sources,

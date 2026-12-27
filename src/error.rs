@@ -53,7 +53,21 @@ impl From<serde_json::Error> for MemexError {
 
 impl From<rusqlite::Error> for MemexError {
     fn from(err: rusqlite::Error) -> Self {
-        MemexError::Internal(err.to_string())
+        match &err {
+            rusqlite::Error::SqliteFailure(ffi_err, _)
+                if ffi_err.code as i32 == rusqlite::ffi::SQLITE_BUSY =>
+            {
+                MemexError::Internal(format!("database busy: {err}"))
+            }
+            rusqlite::Error::SqliteFailure(ffi_err, _)
+                if ffi_err.code as i32 == rusqlite::ffi::SQLITE_CONSTRAINT =>
+            {
+                MemexError::InvalidArgument(format!(
+                    "database constraint violation: {err}"
+                ))
+            }
+            _ => MemexError::Internal(err.to_string()),
+        }
     }
 }
 

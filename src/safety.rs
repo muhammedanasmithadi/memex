@@ -80,6 +80,11 @@ fn is_bidi(c: char) -> bool {
 
 /// Scan text for secrets and instruction-injection shapes.
 /// Returns a verdict; if secret_hits is non-empty, ingestion should be refused.
+///
+/// Pattern matching is performed on the original `text` so that span offsets
+/// from `SecretHit` can be safely applied back to `text` by callers (e.g. in
+/// `masked_preview`). Bidi/zero-width stripping is applied only for the
+/// informational `scanned_text` field.
 pub fn scan_text(text: &str) -> ScanVerdict {
     let (scanned, dropped) = strip_invisible(text);
     let mut warnings = Vec::new();
@@ -89,9 +94,10 @@ pub fn scan_text(text: &str) -> ScanVerdict {
 
     let mut secret_hits = Vec::new();
 
+    // Scan the original text so span offsets are valid for callers.
     for (pat, name) in SECRET_PATTERNS {
         if let Ok(re) = Regex::new(pat) {
-            if let Some(m) = re.find(&scanned) {
+            if let Some(m) = re.find(text) {
                 secret_hits.push(SecretHit {
                     pattern_name: name.to_string(),
                     span_start: m.start(),
@@ -103,7 +109,7 @@ pub fn scan_text(text: &str) -> ScanVerdict {
 
     for (pat, name) in INSTR_PATTERNS {
         if let Ok(re) = Regex::new(pat) {
-            if re.find(&scanned).is_some() {
+            if re.find(text).is_some() {
                 warnings.push(format!("instruction-shape: {name}"));
             }
         }

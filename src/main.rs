@@ -133,7 +133,7 @@ struct ErrorBody {
     detail: serde_json::Value,
 }
 
-fn main() {
+fn main() -> Result<(), CliError> {
     let cli = Cli::parse();
     let db_path = cli.db
         .or_else(|| env::var("MEMV3_DB").ok())
@@ -143,11 +143,13 @@ fn main() {
 
     match result {
         Ok(env) => {
-            println!("{}", serde_json::to_string(&env).unwrap());
+            let json = serde_json::to_string(&env)?;
+            println!("{json}");
             process::exit(0);
         }
         Err(env) => {
-            eprintln!("{}", serde_json::to_string(&env).unwrap());
+            let json = serde_json::to_string(&env)?;
+            eprintln!("{json}");
             process::exit(env.exit_code.into());
         }
     }
@@ -477,7 +479,7 @@ fn run_command(cmd: &Commands, db_path: &str) -> Result<Envelope<serde_json::Val
 }
 
 /// CLI-specific error wrapper with exit code and structured detail.
-#[derive(Serialize)]
+#[derive(Debug, Serialize)]
 struct CliError {
     exit_code: u8,
     code: String,
