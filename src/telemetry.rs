@@ -139,31 +139,21 @@ fn writer_loop(receiver: Receiver<ExposureEvent>, db_path: &str) {
     let mut batch: Vec<ExposureEvent> = Vec::with_capacity(BATCH_SIZE);
     let mut last_flush = std::time::Instant::now();
 
-    loop {
+    while let Ok(event) = receiver.recv() {
         // Block until at least one event is available.
-        match receiver.recv() {
-            Ok(event) => {
-                batch.push(event);
-                // Drain everything currently waiting (non-blocking).
-                while let Ok(event) = receiver.try_recv() {
-                    batch.push(event);
-                }
-            }
-            Err(_) => {
-                // Channel closed.
-                break;
-            }
+        batch.push(event);
+        // Drain everything currently waiting (non-blocking).
+        while let Ok(event) = receiver.try_recv() {
+            batch.push(event);
         }
 
         let elapsed = last_flush.elapsed();
-        if batch.len() >= BATCH_SIZE || elapsed >= BATCH_MAX_WAIT {
-            if !batch.is_empty() {
-                if let Err(e) = write_batch(&mut conn, &batch) {
-                    eprintln!("telemetry: batch write failed: {e}");
-                }
-                batch.clear();
-                last_flush = std::time::Instant::now();
+        if !batch.is_empty() && (batch.len() >= BATCH_SIZE || elapsed >= BATCH_MAX_WAIT) {
+            if let Err(e) = write_batch(&mut conn, &batch) {
+                eprintln!("telemetry: batch write failed: {e}");
             }
+            batch.clear();
+            last_flush = std::time::Instant::now();
         }
     }
 
@@ -200,7 +190,7 @@ fn write_batch(conn: &mut Connection, events: &[ExposureEvent]) -> MemexResult<(
         ])?;
     }
     drop(stmt);
-    tx.commit().map_err(|e| MemexError::from(e))
+    tx.commit().map_err(MemexError::from)
 }
 
 #[cfg(test)]

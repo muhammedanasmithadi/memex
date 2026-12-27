@@ -107,35 +107,39 @@ fn fts_quote(tokens: &[String]) -> String {
 
 /// Estimate tokens as chars / 4 (ceiling).
 fn toks(s: &str) -> usize {
-    (s.len() + 3) / 4
+    s.len().div_ceil(4)
 }
 
-/// Build a search result item (JSON-free, just the hit data) with staleness check.
-fn build_hit(
+/// Aggregated fields for a single search result, used by build_hit.
+#[derive(Clone)]
+struct HitFields {
     id: i64,
     project_id: i64,
-    topic_key: &str,
-    content: &str,
-    updated_at: &str,
+    topic_key: String,
+    content: String,
+    updated_at: String,
     confidence: f64,
     quarantined: bool,
     sources: i64,
-) -> MemexResult<SearchHit> {
+}
+
+/// Build a search result item (JSON-free, just the hit data) with staleness check.
+fn build_hit(hit: HitFields) -> MemexResult<SearchHit> {
     // Slice at character boundary, not byte boundary, to avoid panicking on
     // multi-byte UTF-8 characters.
-    let excerpt: String = content.chars().take(ROW_CHAR_CAP).collect();
+    let excerpt: String = hit.content.chars().take(ROW_CHAR_CAP).collect();
 
-    let staleness = staleness_warning(topic_key, updated_at);
+    let staleness = staleness_warning(&hit.topic_key, &hit.updated_at);
 
     Ok(SearchHit {
-        id,
-        project_id,
-        topic_key: topic_key.to_string(),
+        id: hit.id,
+        project_id: hit.project_id,
+        topic_key: hit.topic_key,
         excerpt,
-        updated_at: updated_at.to_string(),
-        confidence,
-        quarantined,
-        sources,
+        updated_at: hit.updated_at,
+        confidence: hit.confidence,
+        quarantined: hit.quarantined,
+        sources: hit.sources,
         staleness,
     })
 }
@@ -161,6 +165,18 @@ fn staleness_warning(topic_key: &str, updated_at: &str) -> Option<String> {
     }
 }
 
+/// A single FTS5 match result row.
+type FtsRow = (
+    i64,   // id
+    i64,   // project_id
+    String, // topic_key
+    String, // content
+    String, // updated_at
+    f64,   // confidence
+    bool,  // quarantined
+    i64,   // sources
+);
+
 /// Execute a FTS5 MATCH query and return hits ordered by bm25 rank.
 fn fts_match(
     conn: &rusqlite::Connection,
@@ -168,7 +184,7 @@ fn fts_match(
     project_id: Option<i64>,
     status_clause: &str,
     limit: usize,
-) -> MemexResult<Vec<(i64, i64, String, String, String, f64, bool, i64)>> {
+) -> MemexResult<Vec<FtsRow>> {
     let sql = format!(
         "WITH cand AS (
             SELECT f.id, f.project_id, f.topic_key, f.content, f.updated_at, f.confidence, f.status,
@@ -383,10 +399,16 @@ pub fn search(
     // env/ older than 90d are excluded). The staleness badge is set in build_hit.
     let mut search_hits: Vec<SearchHit> = Vec::new();
     for (id, project_id, topic_key, content, updated_at, confidence, quarantined, sources) in hits {
-        search_hits.push(build_hit(
-            id, project_id, &topic_key, &content, &updated_at,
-            confidence, quarantined, sources,
-        )?);
+        search_hits.push(build_hit(HitFields {
+            id,
+            project_id,
+            topic_key: topic_key.to_string(),
+            content: content.to_string(),
+            updated_at: updated_at.to_string(),
+            confidence,
+            quarantined,
+            sources,
+        })?);
     }
 
     // Step 7: token-budget packing.
